@@ -5,8 +5,9 @@ import { masks, maskId } from './masks.js?v=2';
 import { routes, scenarioFor } from './scenarios.js?v=2';
 import { stageDepth } from './relic.js';
 import { arrive, sideScreen, mountSideScreens, roundPages, roundAdvance, tickRecap, recapDelay } from './screens.js?v=3';
-import { hostTournament, joinTournament, cleanDisplayName, friendGames } from './tournament.js?v=53';
+import { hostTournament, joinTournament, cleanDisplayName, friendGames } from './tournament.js?v=54';
 
+import { tableIdentity } from './table-moments.js?v=2';
 import { challenges } from './challenges.js';
 import { matchTitles } from './match-rules.js?v=12';
 import { mountPuzzleBoard } from './puzzle-board.js';
@@ -415,14 +416,16 @@ async function share() {
   whatsapp.target = '_blank';
   whatsapp.rel = 'noopener noreferrer';
   whatsapp.textContent = 'Open WhatsApp ↗';
-  notice.replaceChildren(whatsapp, ' or copy the invite into your chat.');
+  (document.querySelector('#friend-invite-feedback') ?? notice).replaceChildren(whatsapp, ' or copy the invite into your chat.');
   whatsapp.focus();
 }
 async function copy() {
   const field = document.querySelector('#invite');
   try {
     await navigator.clipboard.writeText(invitation);
-    say('Invite copied. Paste it into your WhatsApp chat.');
+    const feedback = document.querySelector('#friend-invite-feedback');
+    if (feedback) feedback.textContent = 'Invite copied. Paste it into your chat.';
+    else say('Invite copied. Paste it into your WhatsApp chat.');
   } catch {
     field.parentElement.hidden = false;
     field.focus();
@@ -1066,13 +1069,27 @@ function mountLobby() {
   }
 
   const friendPicker = hero.querySelector('#play-friend-picker');
-  const friendSelect = friendPicker.querySelector('select');
-  for (const game of friendGames) friendSelect.add(new Option(matchTitles[game], game));
-  hero.querySelector('#play-friend').onclick = () => friendPicker.showModal();
-  friendPicker.querySelector('[data-create-friend-invite]').onclick = () => {
-    if (!friendSelect.reportValidity()) return;
+  const friendForm = friendPicker.querySelector('form');
+  const createInvite = friendForm.querySelector('[type="submit"]');
+  const gameIcons = {chess:'layout-grid',draughts:'crown',mweso:'layout-grid',ludo:'dice-5',
+    snakes:'dice-5',matatu:'layers',gin:'layers',holdem:'layers',pig:'dice-5'};
+  friendForm.querySelector('.friend-game-grid').innerHTML = friendGames.map(game => `
+    <label class="friend-game-choice">
+      <input type="radio" name="game" value="${game}" required>
+      <span class="friend-game-icon">${icon(gameIcons[game])}</span>
+      <strong>${escape(matchTitles[game])}</strong>
+    </label>`).join('');
+  const friendButton = hero.querySelector('#play-friend');
+  friendButton.insertAdjacentHTML('afterbegin', icon('users') + ' ');
+  friendButton.onclick = () => friendPicker.showModal();
+  friendPicker.querySelector('[data-close-friend-picker]').onclick = () => friendPicker.close();
+  friendForm.onchange = () => { createInvite.disabled = !friendForm.elements.game.value; };
+  friendForm.onsubmit = event => {
+    event.preventDefault();
+    const game = friendForm.elements.game.value;
+    if (!friendGames.includes(game)) return;
     friendPicker.close();
-    host(false,friendSelect.value,friendSelect.value);
+    host(false,game,game);
   };
 
   entry.onclick = event => {
@@ -1378,9 +1395,13 @@ if (roomId !== null || roomSeal !== null) {
       } else document.querySelector('#invite-continue').onclick = () => inviteStep(true);
     }
     if (mode === 'tournament' && friendGames.includes(friendGame)) {
-      stage(`<span class="eyebrow">PLAY A FRIEND</span><h2>${escape(matchTitles[friendGame])}</h2>
-        <p>One match with your friend.</p>
-        <div class="row"><button type="button" class="primary" id="enter">Join match</button>${homeButton}</div>`, true);
+      stage(`<section class="friend-invite">
+        <span class="eyebrow">Play a friend</span>
+        <h2>${escape(matchTitles[friendGame])}</h2>
+        ${tableIdentity(friendGame)}
+        <p>Your friend is waiting. Tap Join match to start.</p>
+        <div class="row"><button type="button" class="primary icon-tool" id="enter">${icon('play')} Join match</button>${homeButton}</div>
+      </section>`, true);
       document.querySelector('#enter').onclick = () => join(roomId,roomSeal);
     } else inviteStep(false);
   }

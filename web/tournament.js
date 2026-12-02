@@ -1016,17 +1016,24 @@ function makeView(env, send) {
         <div class="row">${rematchButton(state,{target:rival,key:state.friendly.key})}
         ${button('Back to room','friend-back',`type="button" class="quiet" data-id="${state.friendly.id}"`)}</div>`}`:matchMarkup(board,undefined,players)}`;
     } else if (env.directGame) {
-      content = `<span class="eyebrow">PLAY A FRIEND · ${esc(matchTitles[env.directGame])}</span>
+      content = `<section class="friend-invite">
+        <span class="eyebrow">Play a friend</span>
         <h2>Invite your friend</h2>
-        <p>The match starts when your friend joins. Keep this tab open.</p>
+        <div class="friend-invite-game"><strong>${esc(matchTitles[env.directGame])}</strong>${tableIdentity(env.directGame)}</div>
         <div class="row">
           <button id="share" class="primary icon-tool">${icon('share-2')} Share invite</button>
-          <button id="copy" class="icon-tool">${icon('copy')} Copy invite</button>
+          <button id="copy" class="icon-tool">${icon('copy')} Copy link</button>
         </div>
         <div hidden><label for="invite">Invite link</label><input id="invite" readonly value="${esc(env.invite)}"></div>
+        <div id="friend-invite-feedback" role="status"></div>
+        <div class="friend-invite-status"><span aria-hidden="true"></span><div>
+          <strong>Waiting for your friend</strong>
+          <small>Keep this tab open. The match starts when they join.</small>
+        </div></div>
         ${state.approvals.map(request => `<div class="table-admission"><p>Match this code with your guest <strong>${esc(request.code)}</strong></p>
           <div class="row">${button('Let them in','admit',`data-id="${request.id}"`)}${button('Decline','decline',`data-id="${request.id}"`)}</div></div>`).join('')}
-        <p>${back}</p>`;
+        ${back}
+      </section>`;
     } else if (phase === 'lobby') {
       const seated = players.filter(player => player.online).length;
       const size=state.teamSize ?? 0;
