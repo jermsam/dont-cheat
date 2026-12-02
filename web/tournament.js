@@ -1,4 +1,4 @@
-import { restoreFriendMatch } from './friend-resume.js';
+import { restoreFriendMatch } from './friend-resume.js?v=2';
 import { tableIdentity, tableMoment } from './table-moments.js?v=2';
 import { recordProgress, progressMarkup } from './progress.js';
 import { icon } from './icons.js?v=4';
@@ -10,7 +10,7 @@ import { masks, maskId } from './masks.js?v=2';
 import { seasonLength, seasonLineup, seasonMatches } from './season.js?v=15';
 import { bestHoldem } from './card-dice-rules.js?v=8';
 import { createMatch, matchTitles, rankHand, pokerRanks } from './match-rules.js?v=13';
-import { matchMarkup, mountMatch } from './match-view.js?v=22';
+import { matchMarkup, mountMatch } from './match-view.js?v=23';
 
 const limit = 6;
 const teamNames = ['Gold','Violet'];
@@ -22,6 +22,7 @@ const readyToStart = (players, size) => size ?
   teamNames.every((_,team)=>teamCount(players,team)===size) : players.filter(player=>player.online).length>=2;
 const pickCost = 1;
 const pickWindow = 30_000;
+const reconnectWindow = 60_000;
 const times = { draft: 40_000, clue: 30_000, final: 35_000, pact: 30_000 };
 const quickLines = ['Hey!', 'Nice move!', 'Well played!', 'Good luck!', 'That was close!', 'Rematch?'];
 const chatLimit = 12;
@@ -273,27 +274,38 @@ export function hostTournament(env) {
     view.render(state(0));
     broadcast(state);
   }
+  function recoverMatch(player, match, seat, update) {
+    if (!match || match.done) return false;
+    if (!player.token) match.resign(seat,'Opponent disconnected');
+    else {
+      match.pause(true);
+      player.reconnectTimer=setTimeout(()=>{
+        if (player.online || match.done) return;
+        match.resign(seat,'Reconnect time expired');
+        update();
+      },reconnectWindow);
+    }
+    update();
+    return true;
+  }
+
   function disconnect(player) {
     if (!player.online) return;
     player.online = false;
-    const left=players.indexOf(player);
-    if (offer && (offer.from===left || offer.target===left)) clearOffer('Player left the room.');
-    if (friendly?.match.seats.includes(left) && !friendly.match.done) {
-      if (direct) friendly.match.pause(true);
-      else friendly.match.resign(left,'Opponent disconnected');
-      updateFriendly();
+    const seat=players.indexOf(player);
+    if (offer && (offer.from===seat || offer.target===seat)) clearOffer('Player left the room.');
+    if (friendly?.match.seats.includes(seat) && !friendly.match.done) {
+      if (direct) {
+        friendly.match.pause(true);
+        updateFriendly();
+      } else recoverMatch(player,friendly.match,seat,updateFriendly);
       return;
     }
-    if (phase==='reveal' && !friendly && awaitingPick() && tablePick.captain===players.indexOf(player)) {
+    if (phase==='reveal' && !friendly && awaitingPick() && tablePick.captain===seat) {
       passPick();
       return;
     }
-    if (phase === 'match') {
-      const seat = players.indexOf(player);
-      matches.find(match => match.seats.includes(seat))?.resign(seat, 'Opponent disconnected');
-      updateMatches();
-      return;
-    }
+    if (phase === 'match' && recoverMatch(player,matches.find(match=>match.seats.includes(seat)),seat,updateMatches)) return;
     publish();
     advanceIfReady();
   }
@@ -422,11 +434,16 @@ export function hostTournament(env) {
       publish();
       return;
     }
-    const botReady = pending.some(match => match.botSeats().length);
-    const delay = Math.min(...pending.map(match => match.deadline() - Date.now()), botReady ? lineup[round].key === 'kings' ? 3_500 : 750 : Infinity);
+    const running=pending.filter(match=>Number.isFinite(match.deadline()));
+    if (!running.length) {
+      publish();
+      return;
+    }
+    const botReady = running.some(match => match.botSeats().length);
+    const delay = Math.min(...running.map(match => match.deadline() - Date.now()), botReady ? lineup[round].key === 'kings' ? 3_500 : 750 : Infinity);
     timer = setTimeout(() => {
       if (phase !== 'match') return;
-      pending.forEach(match => {
+      running.forEach(match => {
         match.expire();
         if (match.done) return;
         for (const botSeat of match.botSeats()) {
@@ -638,7 +655,9 @@ export function hostTournament(env) {
     try {
       const hello = JSON.parse(await env.timeout(link.receive(), 8_000));
       if (hello?.kind !== 'table-join') throw Error('Room unavailable');
-      const rejoining = direct && friendly && typeof hello.resume==='string' && hello.resume===direct.guest?.token;
+      const token=typeof hello.resume==='string' && /^[a-f0-9]{32}$/.test(hello.resume) ? hello.resume : null;
+      const returningSeat=token ? players.findIndex(player=>player.token===token) : -1;
+      const rejoining=returningSeat>0;
       if (!rejoining && (phase !== 'lobby' || (env.directGame && friendly) || players.filter(p => p.online).length >= capacity())) throw Error('Room unavailable');
       if (!rejoining && hello.key !== env.key) {
         if (hello.key !== null || typeof hello.code !== 'string' || !/^\d{6}$/.test(hello.code) ||
@@ -650,7 +669,7 @@ export function hostTournament(env) {
       }
       if (!rejoining && (phase !== 'lobby' || (env.directGame && friendly) || players.filter(p => p.online).length >= capacity())) throw Error('Room full');
       const vacant = players.findIndex(p => !p.online);
-      const seat = rejoining ? 1 : vacant === -1 ? players.length : vacant;
+      const seat = rejoining ? returningSeat : vacant === -1 ? players.length : vacant;
       if (rejoining) {
         player=players[seat];
         const oldLink=player.link;
@@ -658,16 +677,19 @@ export function hostTournament(env) {
         player.online=true;
         player.queue=Promise.resolve();
         oldLink?.close();
-        friendly.match.pause(false);
-        updateFriendly();
+        clearTimeout(player.reconnectTimer);
+        const match=friendly?.match.seats.includes(seat) ? friendly.match : matches.find(table=>table.seats.includes(seat));
+        if (match && match.seats.every(id=>id<0 || players[id]?.online)) match.pause(false);
+        if (match && friendly?.match===match) updateFriendly();
+        else if (phase==='match') updateMatches();
+        else publish();
       } else {
-        player = { mask: maskId(hello.mask), displayName:displayNameFor(hello.mask,hello.displayName), quickChat:hello.quickChat===true, friends:hello.friends===true, moves: {}, score: 0, online: true, status: '', link, queue: Promise.resolve() };
+        player = { token, mask: maskId(hello.mask), displayName:displayNameFor(hello.mask,hello.displayName), quickChat:hello.quickChat===true, friends:hello.friends===true, moves: {}, score: 0, online: true, status: '', link, queue: Promise.resolve() };
         players[seat] = player;
         wallet.set(seat, {coins:5,time:1});
         if (id) requests.delete(id);
         if (env.directGame) {
           if (direct) {
-            const token=/^[a-f0-9]{32}$/.test(hello.resume ?? '') ? hello.resume : null;
             direct.guest={mask:player.mask,displayName:player.displayName,token};
           }
           friendly={id:++offerId,key:env.directGame,match:direct ?
@@ -689,8 +711,8 @@ export function hostTournament(env) {
   void (async () => {
     try {
       for (;;) void admit(await env.arena.accept());
-    } catch {
-      // Closing the page also closes the listener.
+    } catch (error) {
+      if (error?.message!=='Room closed') env.notice('The room can no longer accept connections. Open a new room.');
     }
   })();
 }
@@ -781,18 +803,17 @@ export async function joinTournament(env, link, key) {
         view.updateChat(state.messages);
       } else {
         if (!isTableState(state)) throw Error('Unrecognized room');
-        if (state.friendly) env.markJoined?.();
+        env.markJoined?.();
         view.render(state);
       }
       state = JSON.parse(await link.receive());
     }
   } catch {
     if (state?.phase !== 'verdict') {
-      if (env.directGame) {
-        view.stop();
-        link.close();
-        env.reconnect();
-      } else env.stage('<h2>Room unavailable</h2><p>Your host may have left or started the round. Ask for a fresh invite.</p><a href="./">Back to the lobby ↗</a>');
+      view.stop();
+      link.close();
+      if (env.directGame || state?.kind==='table') env.reconnect();
+      else env.stage('<h2>Room unavailable</h2><p>Your host may have left or started the round. Ask for a fresh invite.</p><a href="./">Back to the lobby ↗</a>');
     }
   }
 }
@@ -1069,7 +1090,7 @@ function makeView(env, send) {
         ${result?`<h2>${result.winner===null?'Table drawn':result.winner===board.side?'You won this table':'You lost this table'}</h2>
         <p class="table-moment">${esc(result.reason)}</p>${env.directGame ? back : `<p>No season points awarded.</p>
         <div class="row">${rematchButton(state,{target:rival,key:state.friendly.key})}
-        ${button('Back to room','friend-back',`type="button" class="quiet" data-id="${state.friendly.id}"`)}</div>`}`:`${board.paused?'<p class="waiting" role="status">Match paused. Waiting for your opponent to reconnect.</p>':''}${matchMarkup(board,undefined,players)}${env.directGame?'<a id="leave-friend-match" class="quiet" href="./">Leave match</a>':''}`}`;
+        ${button('Back to room','friend-back',`type="button" class="quiet" data-id="${state.friendly.id}"`)}</div>`}`:`${matchMarkup(board,undefined,players)}${env.directGame?'<a id="leave-friend-match" class="quiet" href="./">Leave match</a>':''}`}`;
     } else if (env.directGame) {
       content = `<section class="friend-invite">
         <span class="eyebrow">Play a friend</span>

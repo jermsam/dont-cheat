@@ -69,12 +69,12 @@ impl Arena {
     }
 
     pub async fn accept(&self) -> Result<Link, JsError> {
-        let incoming = self
-            .0
-            .accept()
-            .await
-            .ok_or_else(|| JsError::new("Room closed"))?;
-        Ok(Link(incoming.await.map_err(js)?))
+        while let Some(incoming) = self.0.accept().await {
+            if let Ok(connection) = incoming.await {
+                return Ok(Link(connection));
+            }
+        }
+        Err(JsError::new("Room closed"))
     }
 
     pub async fn dial(&self, id: String, relay_host: Option<String>) -> Result<Link, JsError> {

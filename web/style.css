@@ -812,3 +812,10 @@ select:focus-visible{outline:3px solid var(--rose);outline-offset:3px}
   background:var(--gold);color:#23151e;border-radius:6px;font-weight:800;
 }
 .friend-whatsapp:hover{background:#ffdcaa}
+
+/* Keep the consent prompt in the page flow so it cannot cover game controls. */
+#privacy-banner{
+  position:static !important;
+  flex-wrap:wrap;
+  margin:1rem 0;
+}

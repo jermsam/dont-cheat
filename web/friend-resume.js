@@ -27,3 +27,17 @@ export function restoreFriendMatch(key, journal) {
   if (journal.time) match.restore(journal.time,journal.result);
   return match;
 }
+
+
+export function holdHostRoom(id) {
+  if (!navigator.locks) return Promise.resolve(() => {});
+  return new Promise((resolve,reject)=>{
+    navigator.locks.request(`dont-cheat-host:${id}`,{ifAvailable:true},lock=>{
+      if (!lock) {
+        resolve(null);
+        return;
+      }
+      return new Promise(release=>resolve(release));
+    }).catch(reject);
+  });
+}
