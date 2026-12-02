@@ -1,5 +1,5 @@
 use iroh::{
-    Endpoint, EndpointAddr, EndpointId, RelayMap, RelayUrl,
+    Endpoint, EndpointAddr, EndpointId, RelayMap, RelayUrl, SecretKey,
     defaults::prod::default_relay_map,
     endpoint::{Connection, RelayMode, presets::N0},
 };
@@ -27,14 +27,31 @@ pub struct Arena(Endpoint);
 
 #[wasm_bindgen]
 impl Arena {
-    pub async fn start() -> Result<Arena, JsError> {
-        let endpoint = Endpoint::builder(N0)
-            .relay_mode(RelayMode::Custom(browser_relays()?))
-            .alpns(vec![PROTOCOL.to_vec()])
-            .bind()
-            .await
-            .map_err(js)?;
-        Ok(Arena(endpoint))
+    pub async fn start(
+        secret: Option<Vec<u8>>,
+        relay_host: Option<String>,
+    ) -> Result<Arena, JsError> {
+        let relays = browser_relays()?;
+        let relays = if let Some(host) = relay_host {
+            let relay = relays
+                .urls::<Vec<RelayUrl>>()
+                .into_iter()
+                .find(|url| url.host_str() == Some(host.as_str()))
+                .ok_or_else(|| JsError::new("Unrecognized relay address"))?;
+            RelayMap::try_from_iter([relay.as_str()]).map_err(js)?
+        } else {
+            relays
+        };
+        let mut builder = Endpoint::builder(N0)
+            .relay_mode(RelayMode::Custom(relays))
+            .alpns(vec![PROTOCOL.to_vec()]);
+        if let Some(bytes) = secret {
+            let bytes: [u8; 32] = bytes
+                .try_into()
+                .map_err(|_| JsError::new("Invalid room identity"))?;
+            builder = builder.secret_key(SecretKey::from_bytes(&bytes));
+        }
+        Ok(Arena(builder.bind().await.map_err(js)?))
     }
 
     pub async fn invite(&self) -> String {

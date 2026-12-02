@@ -2,8 +2,8 @@ import { tableGuide } from './table-guides.js';
 import { icon } from './icons.js?v=3';
 import { masks, maskId } from './masks.js?v=2';
 import { jumps, squarePosition } from './snakes.js';
-import { diceCategories } from './card-dice-rules.js?v=7';
-import { pokerRanks, rankHand } from './match-rules.js?v=12';
+import { diceCategories } from './card-dice-rules.js?v=8';
+import { pokerRanks, rankHand } from './match-rules.js?v=13';
 import { mountTableObjects } from './table-objects.js?v=14';
 import { mountLiveBoard } from './live-board.js?v=3';
 
@@ -318,7 +318,7 @@ export function matchMarkup(board, wallet, players = []) {
   const result = board.result;
   const won = result?.winners?.includes(board.side) ?? result?.winner === board.side;
   const headline = result ? result.winner === null ? 'Table drawn' : won ? 'You won this table' : 'You lost this table' :
-    board.realtime ? 'Play at the same time' : active ? 'Your move' : `${sideName(board, board.active)} to move`;
+    board.paused ? 'Match paused' : board.realtime ? 'Play at the same time' : active ? 'Your move' : `${sideName(board, board.active)} to move`;
   const classic = ['poker','ludo','mweso','snakes'].includes(board.key);
   const play = (board.key === 'poker' ? poker(board) : board.key === 'ludo' ? ludo(board) :
     board.key === 'snakes' ? snakes(board) : board.key === 'mweso' ? mweso(board) : board.pieces ? grid(board) : cardDiceMarkup(board));
@@ -332,7 +332,7 @@ export function matchMarkup(board, wallet, players = []) {
         <strong data-match-clock="${side}">${mins(Math.ceil(board.time[side] / 1000))}</strong></span>`;
     }).join('')}</div>
     ${board.check && !result ? '<p class="turn-note">Check</p>' : ''}
-    ${active && !result && board.pieces ? '<p class="turn-note">Tap a piece to see where it can move.</p>' : ''}
+    ${active && !result && !board.paused && board.pieces ? '<p class="turn-note">Tap a piece to see where it can move.</p>' : ''}
     ${board.chain ? '<p class="turn-note">Finish the capture with the same piece.</p>' : ''}
     ${board.key==='ludo' ? '' : tableGuide(board.key)}
     ${play}
@@ -348,7 +348,7 @@ export function mountMatch(app, board, send, changedMove) {
   const begin = performance.now();
   const tick = () => app.querySelectorAll('[data-match-clock]').forEach(node => {
     const side = Number(node.dataset.matchClock);
-    const remaining = board.time[side] - (!board.result && (board.realtime || side === board.active) ? performance.now() - begin : 0);
+    const remaining = board.time[side] - (!board.result && !board.paused && (board.realtime || side === board.active) ? performance.now() - begin : 0);
     node.textContent = mins(Math.ceil(Math.max(0, remaining) / 1000));
   });
   const action = move => send({type:'match-move', serial:board.serial, action:move});

@@ -75,14 +75,14 @@ Run `python3 -m http.server 8000 --directory web` from the repository root, then
 To rebuild the Iroh browser module, install Rust, the `wasm32-unknown-unknown` Rust target, LLVM/Clang, and wasm-pack. Run the build from the repository root.
 
 ```sh
-wasm-pack build --release --target web --out-dir web/link --no-opt --locked
+wasm-pack build --release --target web --out-dir web/link/reconnect --no-opt --locked
 ```
 
 If the macOS system Clang fails while linking ring, set `CC_wasm32_unknown_unknown` to the path to your LLVM Clang binary. To publish updates, commit the changes and run `git subtree push --prefix web origin gh-pages`.
 
 ## How rooms work
 
-[Iroh](https://docs.iroh.computer/languages/wasm-browser) connects the two browser endpoints over its shared relays. The invite carries the host endpoint ID and relay hostname in the query string and a random admission seal in the fragment. The endpoint ID and relay hostname can be read by link preview services. If the fragment is missing, the host must approve the guest after confirming a matching code. The host accepts one guest and runs the timers and scoring. The relay carries encrypted traffic. The host can inspect match data on their own device, so this model assumes both players trust each other to run the game as supplied. Match state is in browser memory. The game uses no account, camera, microphone, or device monitoring.
+[Iroh](https://docs.iroh.computer/languages/wasm-browser) connects the two browser endpoints over its shared relays. The invite carries the host endpoint ID and relay hostname in the query string and a random admission seal in the fragment. The endpoint ID and relay hostname can be read by link preview services. If the fragment is missing, the host must approve the guest after confirming a matching code. The host accepts one guest and runs the timers and scoring. The relay carries encrypted traffic. The host can inspect match data on their own device, so this model assumes both players trust each other to run the game as supplied. Season rooms run in browser memory. For direct friend matches, the host’s browser saves the room identity and match progress, and the guest’s browser saves their seat. Each player can reopen the match from the same browser using the reconnect link on the home screen. The host has to reopen the match before the guest can return. The game uses no account, camera, microphone, or device monitoring.
 
 Setup and in-game artifacts use a locally hosted Three.js r169 build. Motion 14.14.0 animates screen changes. Both licenses are in `web/vendor`. The controls work with or without WebGL and both libraries respect the game’s reduced-motion behavior.
 

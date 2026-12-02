@@ -1,3 +1,4 @@
+import {randomHex,readRoom,saveRoom} from './friend-resume.js';
 import { readProgress, progressMarkup, achievementMarkup, weeklyPick } from './progress.js';
 import { icon } from './icons.js?v=3';
 import './control-hints.js';
@@ -5,11 +6,11 @@ import { masks, maskId } from './masks.js?v=2';
 import { routes, scenarioFor } from './scenarios.js?v=2';
 import { stageDepth } from './relic.js';
 import { arrive, sideScreen, mountSideScreens, roundPages, roundAdvance, tickRecap, recapDelay } from './screens.js?v=3';
-import { hostTournament, joinTournament, cleanDisplayName, friendGames } from './tournament.js?v=55';
+import { hostTournament, joinTournament, cleanDisplayName, friendGames } from './tournament.js?v=56';
 
 import { tableIdentity } from './table-moments.js?v=2';
 import { challenges } from './challenges.js';
-import { matchTitles } from './match-rules.js?v=12';
+import { matchTitles } from './match-rules.js?v=13';
 import { mountPuzzleBoard } from './puzzle-board.js';
 
 const app = document.querySelector('#app');
@@ -20,6 +21,10 @@ const roomId = roomAddress.get('room') ?? pendingInvite.get('room');
 const roomSeal = pendingInvite.get('seal');
 const roomRelay = roomAddress.get('relay');
 const friendGame = roomAddress.get('friend');
+const hostRoom = roomAddress.get('host-room');
+const friendRoomKey = id => `dont-cheat-friend-host:${id}`;
+const friendGuestKey = id => `dont-cheat-friend-guest:${id}`;
+const recentFriendKey = 'dont-cheat-recent-friend-room';
 const approvalWindow = 60_000;
 const crewTarget = 16;
 const timeBank = { seconds: 20, price: 5, hirePrice: 3, extensions: 2 };
@@ -392,10 +397,10 @@ function timeout(promise, ms = 18_000) {
     timer = setTimeout(() => reject(new Error('The relay did not respond in time.')), ms);
   })]).finally(() => clearTimeout(timer));
 }
-async function network() {
-  const { default: init, Arena } = await import('./link/dont_cheat_link.js?v=2');
-  await init({ module_or_path: new URL('./link/dont_cheat_link_bg.wasm?v=2', import.meta.url) });
-  arena = await Arena.start();
+async function network(secret, relay) {
+  const { default: init, Arena } = await import('./link/reconnect/dont_cheat_link.js');
+  await init({ module_or_path: new URL('./link/reconnect/dont_cheat_link_bg.wasm', import.meta.url) });
+  arena = await Arena.start(secret,relay);
 }
 function inviteMessage(game) {
   return game ? `Play one match of ${matchTitles[game]} with me in Don’t Cheat. Open this link and tap Join match.` :
@@ -493,12 +498,14 @@ function tableEnvironment(playlist, directGame) {
     notice: say, escape, victoryControls, shuffle: shuffled, cue: playCue, destination: chosenDestination };
 }
 
-async function host(crew = false, playlist = null, directGame) {
+async function host(crew = false, playlist = null, directGame, savedFriend) {
   connecting('Preparing your summons');
   try {
-    await timeout(network());
+    const secret = directGame ? Uint8Array.from(savedFriend?.secret ?? crypto.getRandomValues(new Uint8Array(32))) : undefined;
+    await timeout(network(secret,savedFriend?.relay));
     const id = await timeout(arena.invite());
-    key = Array.from(crypto.getRandomValues(new Uint8Array(16)), n => n.toString(16).padStart(2, '0')).join('');
+    if (savedFriend && id!==hostRoom) throw new Error('Saved room identity does not match');
+    key = savedFriend?.seal ?? randomHex(16);
     const url = new URL('./', location.href);
     url.searchParams.set('room', id);
     if (playlist) url.searchParams.set('mode', 'tournament');
@@ -509,7 +516,19 @@ async function host(crew = false, playlist = null, directGame) {
     url.hash = new URLSearchParams({ seal: key });
     invitation = url.href;
     if (playlist) {
-      hostTournament(tableEnvironment(playlist, directGame));
+      const env = tableEnvironment(playlist,directGame);
+      if (directGame) {
+        const resumeUrl = new URL('./',location.href);
+        resumeUrl.searchParams.set('host-room',id);
+        env.savedFriend = savedFriend ?? {game:directGame,secret:[...secret],seal:key,relay,
+          journal:{random:[],moves:[]}};
+        env.saveFriend = () => saveRoom(friendRoomKey(id),env.savedFriend);
+        if (env.saveFriend()) {
+          saveRoom(recentFriendKey,resumeUrl.href);
+          history.replaceState(null,'',resumeUrl.href);
+        } else say('This browser could not save the room for reopening.');
+      }
+      hostTournament(env);
       return;
     }
     waitingRoom(crew);
@@ -552,8 +571,15 @@ async function host(crew = false, playlist = null, directGame) {
     start(false, crew, guestMask, guestBriefing, guestClues);
     void listen();
   } catch {
-    failure('Couldn’t open a live room. Check your connection and try again, or play solo.');
+    failure(savedFriend ? 'Couldn’t reopen your match. Keep this room link and try again.' :
+      'Couldn’t open a live room. Check your connection and try again, or play solo.');
   }
+}
+function reconnectFriend() {
+  stage(`<span class="eyebrow">Play a friend</span><h2>Reconnect to your match</h2>
+    <p>If your friend hosted the match, ask them to reopen it in their original browser.</p>
+    <div class="row"><button class="primary" id="retry">Try again</button>${homeButton}</div>`,true);
+  document.querySelector('#retry').onclick=()=>location.reload();
 }
 async function join(id, seal) {
   seat = 1;
@@ -562,7 +588,23 @@ async function join(id, seal) {
     await timeout(network());
     link = await timeout(arena.dial(id, roomRelay ?? undefined));
     if (roomAddress.get('mode') === 'tournament') {
-      await joinTournament(tableEnvironment(undefined, friendGames.includes(friendGame) ? friendGame : undefined), link, seal);
+      const directGame=friendGames.includes(friendGame) ? friendGame : undefined;
+      const env=tableEnvironment(undefined,directGame);
+      if (directGame) {
+        const storageKey=friendGuestKey(id);
+        const saved=readRoom(storageKey) ?? {token:randomHex(16)};
+        saveRoom(storageKey,saved);
+        env.resumeToken=saved.token;
+        env.leaveFriend=()=>link.close();
+        env.reconnect=reconnectFriend;
+        env.markJoined=()=>{
+          if (saved.joined) return;
+          saved.joined=true;
+          saveRoom(storageKey,saved);
+          saveRoom(recentFriendKey,location.href);
+        };
+      }
+      await joinTournament(env, link, seal);
       return;
     }
     const code = (crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).toString().padStart(6, '0');
@@ -577,6 +619,12 @@ async function join(id, seal) {
     receiveState(message);
     void listen();
   } catch {
+    if (roomAddress.get('mode')==='tournament' && friendGames.includes(friendGame)) {
+      link?.close();
+      if (arena) void arena.close();
+      reconnectFriend();
+      return;
+    }
     failure('This room may have closed or already filled. Ask your friend for a fresh invite and have them keep the room open.');
   }
 }
@@ -1078,6 +1126,19 @@ function mountLobby() {
     showStep(at);
   }
 
+  const recentFriend=readRoom(recentFriendKey);
+  if (typeof recentFriend==='string') {
+    try {
+      const resume=new URL(recentFriend);
+      if (resume.origin===location.origin && (resume.searchParams.has('host-room') || resume.searchParams.has('friend'))) {
+        const link=document.createElement('a');
+        link.className='quiet';
+        link.href=resume.href;
+        link.textContent='Reconnect to friend match';
+        hero.querySelector('#play-friend').after(link);
+      }
+    } catch {}
+  }
   const friendPicker = hero.querySelector('#play-friend-picker');
   const friendForm = friendPicker.querySelector('form');
   const createInvite = friendForm.querySelector('[type="submit"]');
@@ -1378,7 +1439,11 @@ function tick() {
   document.querySelector('#bar').style.transform = `scaleX(${remaining / phaseDuration})`;
 }
 setInterval(tick, 150);
-if (roomId !== null || roomSeal !== null) {
+if (hostRoom !== null) {
+  const saved=/^[a-f0-9]{64}$/.test(hostRoom) ? readRoom(friendRoomKey(hostRoom)) : null;
+  if (saved && friendGames.includes(saved.game)) void host(false,saved.game,saved.game,saved);
+  else failure('Open this room in the browser where you created it.');
+} else if (roomId !== null || roomSeal !== null) {
   if (!/^[a-f0-9]{64}$/i.test(roomId ?? '') || (roomSeal !== null && !/^[a-f0-9]{32}$/i.test(roomSeal))) {
     failure('This invite is incomplete. Ask your friend to share the full link again.');
   } else {
@@ -1405,12 +1470,13 @@ if (roomId !== null || roomSeal !== null) {
       } else document.querySelector('#invite-continue').onclick = () => inviteStep(true);
     }
     if (mode === 'tournament' && friendGames.includes(friendGame)) {
+      const reconnecting=readRoom(friendGuestKey(roomId))?.joined;
       stage(`<section class="friend-invite">
         <span class="eyebrow">Play a friend</span>
         <h2>${escape(matchTitles[friendGame])}</h2>
         ${tableIdentity(friendGame)}
-        <p>Your friend is waiting. Tap Join match to start.</p>
-        <div class="row"><button type="button" class="primary icon-tool" id="enter">${icon('play')} Join match</button>${homeButton}</div>
+        <p>${reconnecting?'Return to the match from this browser.':'Your friend invited you to a match.'}</p>
+        <div class="row"><button type="button" class="primary icon-tool" id="enter">${icon('play')} ${reconnecting ? 'Reconnect' : 'Join match'}</button>${homeButton}</div>
       </section>`, true);
       document.querySelector('#enter').onclick = () => join(roomId,roomSeal);
     } else inviteStep(false);

@@ -1,4 +1,4 @@
-import { shuffledDeck } from './deck.js';
+import { shuffledDeck } from './deck.js?v=2';
 
 const ranks = card => card % 13;
 const suits = card => Math.floor(card / 13);

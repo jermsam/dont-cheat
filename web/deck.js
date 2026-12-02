@@ -1,5 +1,13 @@
 export const range = n => Array.from({length:n}, (_, i) => i);
-export const random = max => {
+let matchRandom;
+export function withMatchRandom(source, run) {
+  const previous = matchRandom;
+  matchRandom = source;
+  try { return run(); }
+  finally { matchRandom = previous; }
+}
+export const random = max => matchRandom ? matchRandom(max) : secureRandom(max);
+export const secureRandom = max => {
   const ceiling = Math.floor(0x100000000 / max) * max;
   const sample = new Uint32Array(1);
   do { crypto.getRandomValues(sample); } while (sample[0] >= ceiling);

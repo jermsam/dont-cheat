@@ -1,4 +1,4 @@
-import {random,shuffledDeck} from './deck.js';
+import {random,shuffledDeck} from './deck.js?v=2';
 
 const rank=card=>card%13;
 const roll=()=>random(6)+1;

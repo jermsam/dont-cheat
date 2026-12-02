@@ -1,10 +1,10 @@
-import { range, random, shuffledDeck, rankHand, compare } from './deck.js';
-export { random, shuffledDeck, rankHand, compare, pokerRanks } from './deck.js';
-import { partyRules, partyTitles } from './party-rules.js';
-import { gin } from './gin.js?v=2';
-import { trickGame, trickTitles } from './tricks.js?v=2';
+import { range, random, shuffledDeck, rankHand, compare, withMatchRandom } from './deck.js?v=2';
+export { random, shuffledDeck, rankHand, compare, pokerRanks } from './deck.js?v=2';
+import { partyRules, partyTitles } from './party-rules.js?v=2';
+import { gin } from './gin.js?v=3';
+import { trickGame, trickTitles } from './tricks.js?v=3';
 import { race } from './snakes.js';
-import { cardAndDiceRules, cardAndDiceTitles } from './card-dice-rules.js?v=7';
+import { cardAndDiceRules, cardAndDiceTitles } from './card-dice-rules.js?v=8';
 import { Chess } from './vendor/chess-1.4.0.js';
 
 const files = 'abcdefgh';
@@ -257,8 +257,9 @@ export const matchTitles = {
 };
 export const matchRules = {chess, draughts, poker, mweso, ludo, snakes:()=>race(()=>1+random(6)), ...cardAndDiceRules, ...partyRules, gin, ...Object.fromEntries(Object.keys(trickTitles).map(key=>[key,()=>trickGame(key)]))};
 
-export function createMatch(key, seats) {
-  const rules = matchRules[key]();
+export function createMatch(key, seats, randomSource) {
+  const run = action => randomSource ? withMatchRandom(randomSource, action) : action();
+  const rules = run(() => matchRules[key]());
   const otherSides = side => seats.flatMap((_, index) => index === side ? [] : [index]);
   const forfeit = (side,reason) => {
     const winners = ['spades','euchre'].includes(key) ? otherSides(side).filter(index=>index%2!==side%2) : otherSides(side);
@@ -267,6 +268,7 @@ export function createMatch(key, seats) {
   const bank = seats.map(() => key === 'chess' || key === 'draughts' ? 300_000 : key === 'poker' ? 90_000 : seats.length === 4 || key === 'gin' ? 900_000 : 420_000);
   let started = Date.now();
   let serial = 0;
+  let paused = false;
   let result;
   let last;
   let roomAction;
@@ -274,7 +276,7 @@ export function createMatch(key, seats) {
   const added = new Set();
   const active = () => rules.turn();
   const clockSide = () => rules.realtime ? 0 : active();
-  const remaining = () => bank[clockSide()] - (Date.now() - started);
+  const remaining = () => bank[clockSide()] - (paused ? 0 : Date.now() - started);
   const legal = side => rules.legal(side ?? active());
   const botSeats = () => rules.realtime ? seats.filter((seat,index)=>seat<0&&legal(index).length) :
     seats[active()]<0?[seats[active()]]:[];
@@ -284,14 +286,25 @@ export function createMatch(key, seats) {
     get done() { return Boolean(result); },
     get result() { return result; },
     activeSeat: () => seats[active()], botSeats,
-    deadline: () => result ? Infinity : started + bank[clockSide()],
+    deadline: () => result || paused ? Infinity : started + bank[clockSide()],
     legal,
+    pause(value) {
+      if (value === paused || result) return;
+      bank[clockSide()] = Math.max(0, remaining());
+      paused = value;
+      started = Date.now();
+    },
+    restore(time, savedResult) {
+      time.forEach((amount, side) => { bank[side] = amount; });
+      result = savedResult;
+      started = Date.now();
+    },
     snapshot(seat) {
       const side = seats.indexOf(seat);
       return {
-        key, seats, side, active: active(), realtime:!!rules.realtime, serial, last, roomAction, toss, result, boosted:added.has(seat),
+        key, seats, side, active: active(), realtime:!!rules.realtime, serial, last, roomAction, toss, result, paused, boosted:added.has(seat),
         ...rules.view(side),
-        legal: !result && (rules.realtime || active() === side) ? legal(side) : [],
+        legal: !result && !paused && (rules.realtime || active() === side) ? legal(side) : [],
         time: bank.map((amount, i) => !result && (rules.realtime || i === active()) ? Math.max(0, remaining()) :
           rules.realtime ? bank[0] : amount),
       };
@@ -304,7 +317,7 @@ export function createMatch(key, seats) {
       return true;
     },
     expire() {
-      if (result || remaining() > 0) return;
+      if (result || paused || remaining() > 0) return;
       bank[clockSide()] = 0;
       if (rules.realtime) result={winner:null,reason:'Time expired'};
       else forfeit(active(),'Clock expired');
@@ -314,7 +327,7 @@ export function createMatch(key, seats) {
     },
     move(seat, intent) {
       const side=seats.indexOf(seat);
-      if (result || side<0 || (!rules.realtime && side!==active()) || remaining()<=0 ||
+      if (result || paused || side<0 || (!rules.realtime && side!==active()) || remaining()<=0 ||
           ((!rules.realtime||key==='ratscrew') && intent.serial!==serial) ||
           (rules.realtime && Date.now()-lastAction[side]<100)) return false;
       let action = legal(side).find(candidate => Object.entries(candidate).every(([key, value]) => intent.action?.[key] === value));
@@ -322,7 +335,7 @@ export function createMatch(key, seats) {
       if (!action || (rules.ready && !rules.ready(action))) return false;
       lastAction[side]=Date.now();
       bank[clockSide()] = Math.max(0, remaining());
-      const {winner, winners, reason, last: played} = rules.move(action,side);
+      const {winner, winners, reason, last: played} = run(() => rules.move(action,side));
       last = played;
       // This event describes only public moves. Drawn cards remain in each player's own view.
       if (key === 'matatu' && (action.take || Number.isInteger(action.card))) {
