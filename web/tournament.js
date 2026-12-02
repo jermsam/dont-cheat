@@ -801,7 +801,7 @@ function makeView(env, send) {
     const mode=size?`${size}v${size}`:'Solo';
     if (state.seat!==0) return size?`<p class="team-mode-label">${mode} · Pick a side</p>`:'';
     return `<div class="team-mode" role="group" aria-label="Season format">${teamSizes.map(value=>
-      button(value?`${value}v${value}`:'Solo','team-size',`type="button" data-size="${value}" aria-pressed="${value===size}" ${value && seated>value*2?'disabled':''}`)).join('')}</div>`;
+      button(value?`${value}v${value}`:'Free-for-all','team-size',`type="button" data-size="${value}" aria-pressed="${value===size}" ${value && seated>value*2?'disabled':''}`)).join('')}</div>`;
   }
 
   let friendTarget;
@@ -1014,6 +1014,11 @@ function makeView(env, send) {
     } else if (phase === 'lobby') {
       const seated = players.filter(player => player.online).length;
       const size=state.teamSize ?? 0;
+      const ready=readyToStart(players,size);
+      const startHint=state.friendlyBusy ? 'Finish the friendly match before starting the tournament.' :
+        ready ? 'Everyone is ready. Keep this tab open.' :
+        size ? `${size}v${size} needs ${size} players on each team. Invite more players or pick Free-for-all to start with 2 or more.` :
+        'Invite one more player to start the tournament.';
       content = `${header}<h2>Seats are open.</h2><p>${seated} of ${size?size*2:limit} seats filled</p>
         ${lobbyMode(state,seated)}${teamsMarkup(state,true)}
         ${!state.friendlyBusy && !state.friendOfferBusy?friendOptions(state):''}
@@ -1021,8 +1026,8 @@ function makeView(env, send) {
           <div hidden><label for="invite">Invite link</label><input id="invite" class="invite" readonly value="${esc(env.invite)}"></div>
           ${state.approvals.map(request => `<div class="table-admission"><p>Match this code with your guest <strong>${esc(request.code)}</strong></p>
             <div class="row">${button('Let them in', 'admit', `data-id="${request.id}"`)}${button('Decline', 'decline', `data-id="${request.id}"`)}</div></div>`).join('')}
-          <p>${button('Start tournament', 'start', `class="primary" ${!state.friendlyBusy && readyToStart(players,size) ? '' : 'disabled'}`)}</p>
-          <p class="muted">Keep this tab open. Start when everyone is in.</p>` :
+          <p>${button('Start tournament', 'start', `class="primary" ${!state.friendlyBusy && ready ? '' : 'disabled'}`)}</p>
+          <p class="muted">${startHint}</p>` :
           '<p class="waiting">Waiting for the host to start.</p>'}
         <div class="screen-links">${sideScreen('table-seats', 'See who’s here', roster(state))}${statusOptions(state)}</div>${back}`;
     } else if (phase === 'match') {
