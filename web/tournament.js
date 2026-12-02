@@ -24,7 +24,7 @@ const pickWindow = 30_000;
 const times = { draft: 40_000, clue: 30_000, final: 35_000, pact: 30_000 };
 const quickLines = ['Hey!', 'Nice move!', 'Well played!', 'Good luck!', 'That was close!', 'Rematch?'];
 const chatLimit = 12;
-const friendGames = ['chess','draughts','matatu','mweso','ludo','snakes','gin','holdem','pig'];
+export const friendGames = ['chess','draughts','matatu','mweso','ludo','snakes','gin','holdem','pig'];
 const friendPhases = ['lobby','reveal','verdict'];
 
 export function cleanDisplayName(value) {
@@ -69,7 +69,7 @@ export function hostTournament(env) {
   let offer, offerId=0, offerTimer, friendly, friendlyTimer, pausedRecap;
   const friendFeedback=new Map();
   const lastRivals=new Map();
-  const capacity = () => teamSize ? teamSize*2 : limit;
+  const capacity = () => env.directGame ? 2 : teamSize ? teamSize*2 : limit;
   const wallet = new Map();
   const powers = new Map();
   let tablePick, nextCaptain = 1, lead;
@@ -142,7 +142,7 @@ export function hostTournament(env) {
   function updateFriendly() {
     clearTimeout(friendlyTimer);
     friendly.match.expire();
-    friendlyTimer=friendly.match.done ? setTimeout(endFriendly,30_000) :
+    friendlyTimer=friendly.match.done ? (env.directGame ? undefined : setTimeout(endFriendly,30_000)) :
       setTimeout(updateFriendly,Math.max(1,friendly.match.deadline()-Date.now()));
     publish();
   }
@@ -439,7 +439,7 @@ export function hostTournament(env) {
       broadcast(id=>players[id].quickChat ? {kind:'table-chat', messages:quickChat} : null);
       return;
     }
-    if (typeof type==='string' && type.startsWith('friend-')) {
+    if (!env.directGame && typeof type==='string' && type.startsWith('friend-')) {
       friendIntent(seat,intent);
       return;
     }
@@ -453,6 +453,7 @@ export function hostTournament(env) {
       }
       return;
     }
+    if (env.directGame && type !== 'admit') return;
     if (type === 'status' && statuses.includes(intent.value) && ['lobby', 'reveal', 'verdict'].includes(phase)) {
       player.status = intent.value === player.status ? '' : intent.value;
       publish();
@@ -604,7 +605,7 @@ export function hostTournament(env) {
     let player, id;
     try {
       const hello = JSON.parse(await env.timeout(link.receive(), 8_000));
-      if (phase !== 'lobby' || players.filter(p => p.online).length >= capacity() || hello?.kind !== 'table-join') throw Error('Room unavailable');
+      if (phase !== 'lobby' || (env.directGame && friendly) || players.filter(p => p.online).length >= capacity() || hello?.kind !== 'table-join') throw Error('Room unavailable');
       if (hello.key !== env.key) {
         if (hello.key !== null || typeof hello.code !== 'string' || !/^\d{6}$/.test(hello.code) ||
             requests.size >= limit) throw Error('Invite invalid');
@@ -613,14 +614,17 @@ export function hostTournament(env) {
         publish();
         if (!await env.timeout(decision, 60_000)) throw Error('Request declined');
       }
-      if (phase !== 'lobby' || players.filter(p => p.online).length >= capacity()) throw Error('Room full');
+      if (phase !== 'lobby' || (env.directGame && friendly) || players.filter(p => p.online).length >= capacity()) throw Error('Room full');
       const vacant = players.findIndex(p => !p.online);
       const seat = vacant === -1 ? players.length : vacant;
       player = { mask: maskId(hello.mask), displayName:displayNameFor(hello.mask,hello.displayName), quickChat:hello.quickChat===true, friends:hello.friends===true, moves: {}, score: 0, online: true, status: '', link, queue: Promise.resolve() };
       players[seat] = player;
       wallet.set(seat, {coins:5,time:1});
       if (id) requests.delete(id);
-      publish();
+      if (env.directGame) {
+        friendly={id:++offerId,key:env.directGame,match:createMatch(env.directGame,[0,seat])};
+        updateFriendly();
+      } else publish();
       while (player.online && players[seat] === player) {
         const intent = JSON.parse(await link.receive());
         if (player.online && players[seat] === player) handle(seat, intent);
@@ -1008,9 +1012,21 @@ function makeView(env, send) {
       const result=board.result;
       content=`<span class="eyebrow">FRIENDLY MATCH · ${esc(matchTitles[state.friendly.key])}</span>
         ${result?`<h2>${result.winner===null?'Table drawn':result.winner===board.side?'You won this table':'You lost this table'}</h2>
-        <p class="table-moment">${esc(result.reason)}</p><p>No season points awarded.</p>
+        <p class="table-moment">${esc(result.reason)}</p>${env.directGame ? back : `<p>No season points awarded.</p>
         <div class="row">${rematchButton(state,{target:rival,key:state.friendly.key})}
-        ${button('Back to room','friend-back',`type="button" class="quiet" data-id="${state.friendly.id}"`)}</div>`:matchMarkup(board,undefined,players)}`;
+        ${button('Back to room','friend-back',`type="button" class="quiet" data-id="${state.friendly.id}"`)}</div>`}`:matchMarkup(board,undefined,players)}`;
+    } else if (env.directGame) {
+      content = `<span class="eyebrow">PLAY A FRIEND · ${esc(matchTitles[env.directGame])}</span>
+        <h2>Invite your friend</h2>
+        <p>The match starts when your friend joins. Keep this tab open.</p>
+        <div class="row">
+          <button id="share" class="primary icon-tool">${icon('share-2')} Share invite</button>
+          <button id="copy" class="icon-tool">${icon('copy')} Copy invite</button>
+        </div>
+        <div hidden><label for="invite">Invite link</label><input id="invite" readonly value="${esc(env.invite)}"></div>
+        ${state.approvals.map(request => `<div class="table-admission"><p>Match this code with your guest <strong>${esc(request.code)}</strong></p>
+          <div class="row">${button('Let them in','admit',`data-id="${request.id}"`)}${button('Decline','decline',`data-id="${request.id}"`)}</div></div>`).join('')}
+        <p>${back}</p>`;
     } else if (phase === 'lobby') {
       const seated = players.filter(player => player.online).length;
       const size=state.teamSize ?? 0;

@@ -5,7 +5,7 @@ import { masks, maskId } from './masks.js?v=2';
 import { routes, scenarioFor } from './scenarios.js?v=2';
 import { stageDepth } from './relic.js';
 import { arrive, sideScreen, mountSideScreens, roundPages, roundAdvance, tickRecap, recapDelay } from './screens.js?v=3';
-import { hostTournament, joinTournament, cleanDisplayName } from './tournament.js?v=52';
+import { hostTournament, joinTournament, cleanDisplayName, friendGames } from './tournament.js?v=53';
 
 import { challenges } from './challenges.js';
 import { matchTitles } from './match-rules.js?v=12';
@@ -18,6 +18,7 @@ const roomAddress = new URLSearchParams(location.search);
 const roomId = roomAddress.get('room') ?? pendingInvite.get('room');
 const roomSeal = pendingInvite.get('seal');
 const roomRelay = roomAddress.get('relay');
+const friendGame = roomAddress.get('friend');
 const approvalWindow = 60_000;
 const crewTarget = 16;
 const timeBank = { seconds: 20, price: 5, hirePrice: 3, extensions: 2 };
@@ -474,12 +475,12 @@ function acceptIdentity(input) {
   return true;
 }
 
-function tableEnvironment(playlist) {
-  return { arena, key, room: roomId ?? (invitation && new URL(invitation).searchParams.get('room')), invite: invitation, mask: chosenMask, displayName, playlist, stage, timeout, share, copy,
+function tableEnvironment(playlist, directGame) {
+  return { arena, key, room: roomId ?? (invitation && new URL(invitation).searchParams.get('room')), invite: invitation, mask: chosenMask, displayName, playlist, directGame, stage, timeout, share, copy,
     notice: say, escape, victoryControls, shuffle: shuffled, cue: playCue, destination: chosenDestination };
 }
 
-async function host(crew = false, playlist = null) {
+async function host(crew = false, playlist = null, directGame) {
   connecting('Preparing your summons');
   try {
     await timeout(network());
@@ -489,12 +490,13 @@ async function host(crew = false, playlist = null) {
     url.searchParams.set('room', id);
     if (playlist) url.searchParams.set('mode', 'tournament');
     else if (crew) url.searchParams.set('mode', 'crew');
+    if (directGame) url.searchParams.set('friend', directGame);
     const relay = arena.relay_host();
     if (relay) url.searchParams.set('relay', relay);
     url.hash = new URLSearchParams({ seal: key });
     invitation = url.href;
     if (playlist) {
-      hostTournament(tableEnvironment(playlist));
+      hostTournament(tableEnvironment(playlist, directGame));
       return;
     }
     waitingRoom(crew);
@@ -547,7 +549,7 @@ async function join(id, seal) {
     await timeout(network());
     link = await timeout(arena.dial(id, roomRelay ?? undefined));
     if (roomAddress.get('mode') === 'tournament') {
-      await joinTournament(tableEnvironment(), link, seal);
+      await joinTournament(tableEnvironment(undefined, friendGames.includes(friendGame) ? friendGame : undefined), link, seal);
       return;
     }
     const code = (crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).toString().padStart(6, '0');
@@ -1063,6 +1065,16 @@ function mountLobby() {
     showStep(at);
   }
 
+  const friendPicker = hero.querySelector('#play-friend-picker');
+  const friendSelect = friendPicker.querySelector('select');
+  for (const game of friendGames) friendSelect.add(new Option(matchTitles[game], game));
+  hero.querySelector('#play-friend').onclick = () => friendPicker.showModal();
+  friendPicker.querySelector('[data-create-friend-invite]').onclick = () => {
+    if (!friendSelect.reportValidity()) return;
+    friendPicker.close();
+    host(false,friendSelect.value,friendSelect.value);
+  };
+
   entry.onclick = event => {
     event.preventDefault();
     enter();
@@ -1365,7 +1377,12 @@ if (roomId !== null || roomSeal !== null) {
         };
       } else document.querySelector('#invite-continue').onclick = () => inviteStep(true);
     }
-    inviteStep(false);
+    if (mode === 'tournament' && friendGames.includes(friendGame)) {
+      stage(`<span class="eyebrow">PLAY A FRIEND</span><h2>${escape(matchTitles[friendGame])}</h2>
+        <p>One match with your friend.</p>
+        <div class="row"><button type="button" class="primary" id="enter">Join match</button>${homeButton}</div>`, true);
+      document.querySelector('#enter').onclick = () => join(roomId,roomSeal);
+    } else inviteStep(false);
   }
 } else {
   mountLobby();
