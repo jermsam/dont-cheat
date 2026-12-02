@@ -5,7 +5,7 @@ import { masks, maskId } from './masks.js?v=2';
 import { routes, scenarioFor } from './scenarios.js?v=2';
 import { stageDepth } from './relic.js';
 import { arrive, sideScreen, mountSideScreens, roundPages, roundAdvance, tickRecap, recapDelay } from './screens.js?v=3';
-import { hostTournament, joinTournament, cleanDisplayName, friendGames } from './tournament.js?v=54';
+import { hostTournament, joinTournament, cleanDisplayName, friendGames } from './tournament.js?v=55';
 
 import { tableIdentity } from './table-moments.js?v=2';
 import { challenges } from './challenges.js';
@@ -397,14 +397,23 @@ async function network() {
   await init({ module_or_path: new URL('./link/dont_cheat_link_bg.wasm?v=2', import.meta.url) });
   arena = await Arena.start();
 }
+function inviteMessage(game) {
+  return game ? `Play one match of ${matchTitles[game]} with me in Don’t Cheat. Open this link and tap Join match.` :
+    'Want to play Don’t Cheat? Tap the invite card or link to join.';
+}
+function whatsappInvite(link, game) {
+  return 'https://wa.me/?text=' + encodeURIComponent(inviteMessage(game) + '\n' + link);
+}
 async function share() {
-  const message = 'Want to play Don’t Cheat? Tap the invite card or link to join.';
+  const link = invitation;
+  const game = new URL(link).searchParams.get('friend');
+  const message = inviteMessage(game);
   if (navigator.share) {
     try {
       await navigator.share({
-        title: 'Don’t Cheat · The Midnight Trial',
+        title: game ? `${matchTitles[game]} · Don’t Cheat` : 'Don’t Cheat · The Midnight Trial',
         text: message,
-        url: invitation,
+        url: link,
       });
       return;
     } catch (error) {
@@ -412,7 +421,7 @@ async function share() {
     }
   }
   const whatsapp = document.createElement('a');
-  whatsapp.href = 'https://wa.me/?text=' + encodeURIComponent(message + '\n' + invitation);
+  whatsapp.href = whatsappInvite(link, game);
   whatsapp.target = '_blank';
   whatsapp.rel = 'noopener noreferrer';
   whatsapp.textContent = 'Open WhatsApp ↗';
@@ -424,7 +433,7 @@ async function copy() {
   try {
     await navigator.clipboard.writeText(invitation);
     const feedback = document.querySelector('#friend-invite-feedback');
-    if (feedback) feedback.textContent = 'Invite copied. Paste it into your chat.';
+    if (feedback) feedback.textContent = 'Link copied for this match. Paste it into a new message.';
     else say('Invite copied. Paste it into your WhatsApp chat.');
   } catch {
     field.parentElement.hidden = false;
@@ -480,6 +489,7 @@ function acceptIdentity(input) {
 
 function tableEnvironment(playlist, directGame) {
   return { arena, key, room: roomId ?? (invitation && new URL(invitation).searchParams.get('room')), invite: invitation, mask: chosenMask, displayName, playlist, directGame, stage, timeout, share, copy,
+    whatsappLink: directGame && invitation ? whatsappInvite(invitation,directGame) : undefined,
     notice: say, escape, victoryControls, shuffle: shuffled, cue: playCue, destination: chosenDestination };
 }
 

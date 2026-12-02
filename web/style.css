@@ -806,3 +806,9 @@ select:focus-visible{outline:3px solid var(--rose);outline-offset:3px}
 #friend-invite-feedback a{text-decoration:underline}
 .friend-invite #invite{max-width:100%;margin:.4rem 0}
 @media(max-width:460px){.friend-game-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.friend-whatsapp{
+  display:inline-flex;align-items:center;gap:.45rem;min-height:48px;padding:0 .85rem;
+  background:var(--gold);color:#23151e;border-radius:6px;font-weight:800;
+}
+.friend-whatsapp:hover{background:#ffdcaa}

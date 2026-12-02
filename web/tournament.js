@@ -1021,14 +1021,15 @@ function makeView(env, send) {
         <h2>Invite your friend</h2>
         <div class="friend-invite-game"><strong>${esc(matchTitles[env.directGame])}</strong>${tableIdentity(env.directGame)}</div>
         <div class="row">
-          <button id="share" class="primary icon-tool">${icon('share-2')} Share invite</button>
+          <a class="friend-whatsapp icon-tool" href="${esc(env.whatsappLink)}" target="_blank" rel="noopener noreferrer">${icon('message')} Send on WhatsApp</a>
           <button id="copy" class="icon-tool">${icon('copy')} Copy link</button>
+          <button id="share" class="quiet icon-tool">${icon('share-2')} Share</button>
         </div>
         <div hidden><label for="invite">Invite link</label><input id="invite" readonly value="${esc(env.invite)}"></div>
         <div id="friend-invite-feedback" role="status"></div>
         <div class="friend-invite-status"><span aria-hidden="true"></span><div>
           <strong>Waiting for your friend</strong>
-          <small>Keep this tab open. The match starts when they join.</small>
+          <small>Send this room’s link and keep this tab open. The match starts when your friend taps Join match.</small>
         </div></div>
         ${state.approvals.map(request => `<div class="table-admission"><p>Match this code with your guest <strong>${esc(request.code)}</strong></p>
           <div class="row">${button('Let them in','admit',`data-id="${request.id}"`)}${button('Decline','decline',`data-id="${request.id}"`)}</div></div>`).join('')}
